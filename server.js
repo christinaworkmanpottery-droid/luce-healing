@@ -741,6 +741,7 @@ app.post('/api/booking/checkout', async (req, res) => {
     }
 
     const session = await stripe.checkout.sessions.create({
+      billing_address_collection: 'required',
       payment_method_types: ['card'],
       mode: 'payment',
       line_items: [{
@@ -1765,6 +1766,7 @@ app.post('/api/astrology-reading/checkout', async (req, res) => {
     if (!stripe) return res.status(503).json({error:'Your request was recorded, but payment is temporarily unavailable. Contact Christina before submitting again.'});
     const domain = process.env.DOMAIN || 'http://localhost:3000';
     const session = await stripe.checkout.sessions.create({
+      billing_address_collection: 'required',
       ...(!promoCode && Number(order.checkout_amount) === 2640 ? require('./promotion-deadline').nativeCheckoutDeadline(Date.now()) : {}),
       payment_method_types: ['card'],
       line_items: [{
@@ -1832,6 +1834,7 @@ app.post('/api/forecast/checkout', async (req, res) => {
     const domain = process.env.DOMAIN || 'http://localhost:3000';
 
     const session = await stripe.checkout.sessions.create({
+      billing_address_collection: 'required',
       payment_method_types: ['card'],
       line_items: [{
         price_data: {
