@@ -73,6 +73,7 @@
         <div class="tab" onclick="switchTab('membership')">Membership</div>
     </div>
 
+    <details style="margin:16px 0"><summary>CPA payment report</summary><p>Choose dates (UTC). End date is exclusive. Tax amounts awaiting reconciliation are blank.</p><label>Start <input type="date" id="cpaStart"></label> <label>End <input type="date" id="cpaEnd"></label> <button class="btn btn-primary" onclick="downloadCpa()">Download CSV</button><p id="cpaStatus" role="status"></p></details>
     <div id="blogTab">
         <button class="btn btn-primary btn-sm" onclick="openEditor()" style="margin-bottom:16px">+ New Post</button>
         <div id="postsList">Loading...</div>
@@ -86,6 +87,20 @@
 
 <script>
 let adminPw = '';
+async function downloadCpa(){
+ const status=document.getElementById('cpaStatus');
+ try{
+ const start=document.getElementById('cpaStart').value,end=document.getElementById('cpaEnd').value;
+ if(!start||!end||start>=end)throw Error('Select a valid date range');
+ status.textContent='Loading report…';
+ const report=await api('cpa-report?start='+encodeURIComponent(start)+'&end='+encodeURIComponent(end));
+ const keys=['account','id','date','currency','gross','refunded','tax','taxStatus'];
+ const csv=[keys.join(','),...report.rows.map(r=>keys.map(k=>'"'+String(r[k]??'').replace(/^[=+@-]/,"'let adminPw = '';").replace(/"/g,'""')+'"').join(','))].join('\r\n');
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='luce-cpa-'+start+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ status.textContent=report.rows.length+' payments exported. '+report.scope+'; amounts in minor currency units.';
+ }catch(e){status.textContent=e.message;}
+}
+
 
 function showToast(msg, type='success') {
     const t = document.createElement('div');
