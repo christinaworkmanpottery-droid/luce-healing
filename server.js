@@ -893,6 +893,15 @@ app.get('/api/admin/clients', checkAdminPassword, async (req, res) => {
   }
 });
 
+app.get('/api/admin/cpa-report', checkAdminPassword, async (req,res)=>{
+  res.set('Cache-Control','no-store');
+  try {
+    const start=Date.parse(String(req.query.start||''));
+    const end=Date.parse(String(req.query.end||''));
+    const rows=await require('./lib/cpa-report').chargeReport(stripe,{start:start/1000,end:end/1000});
+    res.json({scope:'primary Stripe account only',amountUnit:'minor currency units',rows});
+  } catch(e){res.status(400).json({error:'Report unavailable or invalid reporting period'});}
+});
 app.get('/api/admin/dashboard', checkAdminPassword, async (req, res) => {
   try {
     const stats = {};
