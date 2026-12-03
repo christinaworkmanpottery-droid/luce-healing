@@ -898,8 +898,16 @@ app.get('/api/admin/cpa-report', checkAdminPassword, async (req,res)=>{
   try {
     const start=Date.parse(String(req.query.start||''));
     const end=Date.parse(String(req.query.end||''));
-    const rows=await require('./lib/cpa-report').chargeReport(stripe,{start:start/1000,end:end/1000});
-    res.json({scope:'primary Stripe account only',amountUnit:'minor currency units',rows});
+    const {chargeReport}=require('./lib/cpa-report');
+    const period={start:start/1000,end:end/1000};
+    const key=process.env.MEMBERSHIP_STRIPE_LIVE_KEY;
+    if(!key?.startsWith('sk_live_')||!stripeKey?.startsWith('sk_live_'))throw Error('Live account configuration incomplete');
+    const memberStripe=require('stripe')(key);
+    const primaryAccount=await stripe.accounts.retrieve();
+    const memberAccount=await memberStripe.accounts.retrieve();
+    const rows=(await chargeReport(stripe,period)).map(r=>({...r,account:'primary'}));
+    if(primaryAccount.id!==memberAccount.id)rows.push(...(await chargeReport(memberStripe,period)).map(r=>({...r,account:'membership'})));
+    res.json({scope:'primary and membership Stripe accounts',amountUnit:'minor currency units',rows});
   } catch(e){res.status(400).json({error:'Report unavailable or invalid reporting period'});}
 });
 app.get('/api/admin/dashboard', checkAdminPassword, async (req, res) => {
