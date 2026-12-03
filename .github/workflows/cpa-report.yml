@@ -1,0 +1,14 @@
+name: CPA reporting regression
+on:
+  push:
+    branches: [development/cpa-reporting-phase-one]
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check server.js
+      - run: node --test test/cpa-report.test.js
