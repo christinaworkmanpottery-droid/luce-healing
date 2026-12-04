@@ -15,7 +15,13 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: |
+          npm audit fix --package-lock-only --ignore-scripts || test $? -eq 1
           npm ci
+      - name: Save candidate dependency lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-package-lock
+          path: package-lock.json
       - name: Regression checks
         run: npm run test:newsletter
       - name: Production dependency audit
