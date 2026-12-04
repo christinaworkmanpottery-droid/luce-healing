@@ -3,7 +3,7 @@ on:
   push:
     branches: [security/production-dependencies-20261204]
 permissions:
-  contents: read
+  contents: write
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -26,4 +26,15 @@ jobs:
         run: npm run test:newsletter
       - name: Production dependency audit
         if: always()
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --omit=dev --audit-level=low
+
+      - name: Save verified lockfile
+        if: success() && github.ref == 'refs/heads/security/production-dependencies-20261204'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Save verified production dependency lockfile"
+            git push origin HEAD:refs/heads/security/production-dependencies-20261204
+          fi
