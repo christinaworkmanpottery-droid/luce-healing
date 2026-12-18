@@ -97,3 +97,36 @@ test('periods count distinct browsers separately, compare preceding windows and 
   assert.equal(s.dailyTrend.length,30);assert(s.dailyTrend.some(d=>d.views===0));assert.equal(s.weeklyTrend.length,8);
  }finally{await h.close();}
 });
+
+test('daily journeys preserve repeat navigation, anonymous identity, elapsed time and blog CTA position',async()=>{
+ const h=await harness();try{
+   const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+   const a=await h.get();
+   assert.equal((await h.send(a,{referrer:'https://www.google.com/search?q=private',target:'/reading',position:2})).counted,true);
+   h.advance(3000);
+   assert.equal((await h.send(a,{seconds:3})).counted,false);
+   await h.send(a,{target:'/reading',position:2});
+   const b=await h.get('/reading',a.cookie);
+   assert.equal((await h.send(b,{path:'/reading'})).counted,true);
+   h.advance(2000);
+   const c=await h.get('/blog/sample',a.cookie);
+   assert.equal((await h.send(c)).counted,false);
+   const d=await h.service.daily(day);
+   assert.equal(d.visitors,1);assert.equal(d.views,3);assert.equal(d.sessions.length,1);
+   assert.equal(d.sessions[0].source,'Google');
+   assert.deepEqual(d.sessions[0].entries.map(e=>e.path),['/blog/sample','/reading','/blog/sample']);
+   assert.equal(d.sessions[0].entries[0].seconds,3);
+   assert.equal(d.ctas.length,1);assert.equal(d.ctas[0].position,2);assert.equal(d.ctas[0].clicks,1);
+   assert(!JSON.stringify(d).includes('visitor":'));assert(!JSON.stringify(d).includes('private'));
+   assert.equal((await h.service.summary()).total,2);
+   await assert.rejects(h.service.daily('2026-02-31'),/valid date/);
+ }finally{await h.close();}
+});
+test('legacy daily history contains recorded paths without inventing timing or clicks',async()=>{
+ const h=await harness();try{
+   await h.db.exec("INSERT INTO filtered_page_views(visitor,path,created_at,traffic_source) VALUES ('old','/blog/sample',NOW(),'Bing'),('old','/',NOW()+INTERVAL '1 second','Bing')");
+   const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+   const d=await h.service.daily(day);assert.equal(d.views,2);assert.equal(d.sessions[0].source,'Bing');
+   assert(d.sessions[0].entries.every(e=>e.historical&&e.seconds===null));assert.equal(d.ctas.length,0);
+ }finally{await h.close();}
+});

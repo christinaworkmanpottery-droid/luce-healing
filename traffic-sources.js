@@ -25,6 +25,9 @@ function classifySource(pagePath, referrer, ownHost = 'lucehealing.com') {
   for (const [name, key] of [['instagram.com','instagram'],['facebook.com','facebook'],['fb.com','facebook'],['tiktok.com','tiktok'],['threads.net','threads'],['threads.com','threads'],['pinterest.com','pinterest'],['pin.it','pinterest'],['linkedin.com','linkedin'],['lnkd.in','linkedin'],['youtube.com','youtube'],['youtu.be','youtube'],['twitter.com','twitter'],['x.com','twitter'],['t.co','twitter'],['bing.com','bing'],['yahoo.com','yahoo'],['duckduckgo.com','duckduckgo']]) {
     if(domain(name)) { const [source, medium] = aliases[key]; return {source,medium,explicit:true}; }
   }
+  if (domain('chatgpt.com') || domain('chat.openai.com')) return {source:'ChatGPT',medium:'AI assistant',explicit:true};
+  if (domain('ecosia.org')) return {source:'Ecosia',medium:'Search',explicit:true};
+  if (domain('perplexity.ai')) return {source:'Perplexity',medium:'AI assistant',explicit:true};
   if (/(^|\.)google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(host)) return {source:'Google',medium:'Search',explicit:true};
   return {source:host.replace(/^www\./,''),medium:'Other websites',explicit:true};
 }

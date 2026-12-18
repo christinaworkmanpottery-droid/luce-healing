@@ -1304,8 +1304,8 @@ app.delete('/api/admin/reviews/:id', checkAdminPassword, async (req, res) => {
 // ============================================================================
 
 app.get('/api/admin/traffic', checkAdminPassword, async (req, res) => {
-  try { res.json(await analytics.summary()); }
-  catch (e) { res.status(500).json({error:e.message}); }
+  try { res.set('Cache-Control','private, no-store'); res.json(req.query.date ? await analytics.daily(req.query.date) : await analytics.summary()); }
+  catch (e) { res.status(e.status || 500).json({error:e.status===400?e.message:'Unable to load traffic.'}); }
 });
 
 // ============================================================================

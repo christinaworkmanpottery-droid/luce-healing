@@ -4,10 +4,10 @@ const fs = require('fs');
 const path = require('path');
 const {classifySource,groupSources} = require('./traffic-sources');
 const WINDOW_MS = 30 * 60 * 1000;
-const publicPages = new Set(['/', '/blog', '/reading', '/forecast', '/subscribe', '/gift', '/pricing', '/astrology-membership', '/memes-gallery', '/about', '/contact', '/faq', '/readings', '/sessions']);
+const publicPages = new Set(['/', '/blog', '/reading', '/forecast', '/subscribe', '/gift', '/pricing', '/astrology-membership', '/memes-gallery', '/about', '/contact', '/faq', '/readings', '/sessions', '/personalized-monthly-reading']);
 function publicPath(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null;
-  const url = new URL(value, 'https://analytics.invalid');
+  let url; try { url = new URL(value, 'https://analytics.invalid'); } catch { return null; }
   if ([...url.searchParams.keys()].some(k => /preview|admin|password|edit|token|session_id/i.test(k)) || /admin|preview|edit/i.test(url.hash)) return null;
   const p = url.pathname.replace(/\.html$/, '').replace(/\/$/, '') || '/';
   if (p === '/index') return '/';
@@ -18,9 +18,9 @@ function cookies(req) {
 }
 function excluded(req) {
   const ua = req.headers['user-agent'] || '';
-  return !/Mozilla\/5\.0/.test(ua) || /bot|crawl|spider|preview|slurp|scanner|headless|lighthouse|uptime|monitor|pingdom|facebook|facebot|whatsapp|telegram|discord|slack|curl|wget|python|httpclient|selenium|playwright|puppeteer/i.test(ua) ||
+  return !/Mozilla\/5\.0/.test(ua) || /bot|crawl|spider|preview|slurp|scanner|headless|lighthouse|uptime|monitor|pingdom|facebookexternalhit|facebot|whatsapp|telegram|discord|slack|curl|wget|python|httpclient|selenium|playwright|puppeteer/i.test(ua) ||
     /prefetch|prerender/i.test((req.headers.purpose || '') + (req.headers['sec-purpose'] || '')) ||
-    cookies(req).luce_analytics_admin === '1' || /\/(admin|api\/admin)(?:[/.?#]|$)/i.test(req.headers.referer || '') ||
+    req.headers['sec-gpc'] === '1' || req.headers.dnt === '1' || cookies(req).luce_analytics_admin === '1' || /\/(admin|api\/admin)(?:[/.?#]|$)/i.test(req.headers.referer || '') ||
     Object.keys(req.query || {}).some(k => /preview|admin|password|edit|token|session_id/i.test(k));
 }
 function markAdmin(req, res) {
@@ -39,6 +39,17 @@ function createAnalytics({pool, clock = () => Date.now()}) {
     await pool.query('CREATE TABLE IF NOT EXISTS filtered_analytics_sources (visitor TEXT PRIMARY KEY, traffic_source TEXT NOT NULL, traffic_medium TEXT NOT NULL, last_seen TIMESTAMPTZ NOT NULL)');
     await pool.query('CREATE INDEX IF NOT EXISTS filtered_views_path_date ON filtered_page_views(path,created_at)');
     await pool.query('CREATE INDEX IF NOT EXISTS filtered_views_date ON filtered_page_views(created_at)');
+    await pool.query('ALTER TABLE filtered_page_views ADD COLUMN IF NOT EXISTS journey_token TEXT');
+    await pool.query(`CREATE TABLE IF NOT EXISTS analytics_journey_pages (
+      token TEXT PRIMARY KEY, visitor TEXT NOT NULL, path TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL,
+      source TEXT NOT NULL, medium TEXT NOT NULL, explicit BOOLEAN NOT NULL, visible_seconds INTEGER
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS analytics_journey_clicks (
+      token TEXT NOT NULL REFERENCES analytics_journey_pages(token), target TEXT NOT NULL,
+      position INTEGER NOT NULL, PRIMARY KEY(token,target,position)
+    )`);
+    await pool.query('CREATE INDEX IF NOT EXISTS analytics_journey_date ON analytics_journey_pages(created_at)');
+
   }
   function middleware(req,res,next) {
     if (/^\/admin(?:[/.]|$)/.test(req.path)) markAdmin(req,res);
@@ -51,7 +62,8 @@ function createAnalytics({pool, clock = () => Date.now()}) {
         res.cookie('luce_reader', visitor, {httpOnly:true, sameSite:'lax', secure:req.secure || req.headers['x-forwarded-proto'] === 'https', maxAge:365*86400000, path:'/'});
         // The per-browser challenge must never enter a shared cache.
         res.set('Cache-Control','private, no-store');
-        const payload = Buffer.from(JSON.stringify({p,v:visitor,t:clock()})).toString('base64url');
+        let ref = ''; try { const u = new URL(req.headers.referer); if (/^https?:$/.test(u.protocol) && u.host !== req.get('host')) ref=u.origin; } catch {}
+        const payload = Buffer.from(JSON.stringify({p,v:visitor,t:clock(),n:crypto.randomBytes(16).toString('hex'),r:ref})).toString('base64url');
         body = body.replace(/<\/body>/i, `<script src="/reader-tracking.js" data-token="${payload}.${sign(payload)}" defer></script></body>`);
       }
       return send(body);
@@ -66,8 +78,9 @@ function createAnalytics({pool, clock = () => Date.now()}) {
       if (origin.host !== req.get('host') || (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) return res.json({ok:true,counted:false});
       const [payload,signature] = String(req.body?.token || '').split('.');
       if (!payload || !/^[a-f0-9]{64}$/.test(signature || '') || !crypto.timingSafeEqual(Buffer.from(signature),Buffer.from(sign(payload)))) return res.json({ok:true,counted:false});
-      const {p,v,t} = JSON.parse(Buffer.from(payload,'base64url').toString());
+      const {p,v,t,r} = JSON.parse(Buffer.from(payload,'base64url').toString());
       const now = clock();
+      const eventToken = sign(payload);
       if (v !== cookies(req).luce_reader || now-t > WINDOW_MS || now-t < 0 || publicPath(req.body.path) !== p || req.body.visible !== true) return res.json({ok:true,counted:false});
       if (p.startsWith('/blog/')) {
         const post = await pool.query('SELECT id FROM blog_posts WHERE slug=$1 AND published=1',[p.slice(6)]);
@@ -75,10 +88,20 @@ function createAnalytics({pool, clock = () => Date.now()}) {
       }
       let referrer = '';
       try { const ref = new URL(req.body.referrer); if (/^https?:$/.test(ref.protocol) && ref.host !== origin.host) referrer=ref.origin; } catch {}
+      if (!referrer && typeof r==='string') referrer=r;
       const attribution = classifySource(req.body.path, referrer, origin.host);
+      const seconds = Number.isInteger(req.body.seconds) && req.body.seconds >= 0 && req.body.seconds <= 1800 ? req.body.seconds : null;
+      const target = publicPath(req.body.target);
+      const cta = p.startsWith('/blog/') && ['/subscribe','/reading','/forecast','/personalized-monthly-reading','/astrology-membership'].includes(target)
+        && Number.isInteger(req.body.position) && req.body.position >= 1 && req.body.position <= 100;
+
       // Atomic rolling-window gate handles concurrent refreshes/tabs and survives deployments.
-      const result = await pool.query(`WITH accepted AS (
-        INSERT INTO filtered_analytics_dedup(visitor,path,last_seen) VALUES($1,$2,$3)
+      const result = await pool.query(`WITH journey AS (
+        INSERT INTO analytics_journey_pages(token,visitor,path,created_at,source,medium,explicit)
+        VALUES($8,$1,$2,$3,$5,$6,$7)
+        ON CONFLICT(token) DO NOTHING RETURNING visitor,path
+      ), accepted AS (
+        INSERT INTO filtered_analytics_dedup(visitor,path,last_seen) SELECT visitor,path,$3 FROM journey
         ON CONFLICT(visitor,path) DO UPDATE SET last_seen=EXCLUDED.last_seen
         WHERE filtered_analytics_dedup.last_seen <= $3::timestamptz - INTERVAL '30 minutes'
         RETURNING visitor,path
@@ -90,8 +113,10 @@ function createAnalytics({pool, clock = () => Date.now()}) {
           traffic_medium=CASE WHEN $7 OR filtered_analytics_sources.last_seen <= $3::timestamptz - INTERVAL '30 minutes' THEN EXCLUDED.traffic_medium ELSE filtered_analytics_sources.traffic_medium END,
           last_seen=EXCLUDED.last_seen
         RETURNING visitor,traffic_source,traffic_medium
-      ) INSERT INTO filtered_page_views(visitor,path,referrer,created_at,traffic_source,traffic_medium)
-        SELECT accepted.visitor,path,$4,$3,traffic_source,traffic_medium FROM accepted JOIN attributed USING(visitor) RETURNING id`,[sign(v),p,new Date(now),referrer,attribution.source,attribution.medium,attribution.explicit]);
+      ) INSERT INTO filtered_page_views(visitor,path,referrer,created_at,traffic_source,traffic_medium,journey_token)
+        SELECT accepted.visitor,path,$4,$3,traffic_source,traffic_medium,$8 FROM accepted JOIN attributed USING(visitor) RETURNING id`,[sign(v),p,new Date(now),referrer,attribution.source,attribution.medium,attribution.explicit,eventToken]);
+      if (seconds !== null) await pool.query('UPDATE analytics_journey_pages SET visible_seconds=GREATEST(COALESCE(visible_seconds,0),$2) WHERE token=$1',[eventToken,seconds]);
+      if (cta) await pool.query('INSERT INTO analytics_journey_clicks(token,target,position) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[eventToken,target,req.body.position]);
       res.json({ok:true,counted:result.rows.length === 1});
     } catch (error) { console.error('Filtered analytics event failed:', error.message); res.json({ok:true,counted:false}); }
   }
@@ -136,10 +161,51 @@ function createAnalytics({pool, clock = () => Date.now()}) {
       GROUP BY week ORDER BY week DESC`)).rows;
     return {...totals,topPages,dailyViews,topReferrers,trafficSources,startedAt,legacyTotal,periods,topArticles,dailyTrend,weeklyTrend};
   }
+  async function daily(date) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !Number.isFinite(Date.parse(date+'T00:00:00Z')) ||
+        new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date) throw Object.assign(new Error('Choose a valid date.'), {status:400});
+    const bounds = `created_at >= ($1::date::timestamp AT TIME ZONE 'America/Los_Angeles')
+      AND created_at < (($1::date + 1)::timestamp AT TIME ZONE 'America/Los_Angeles')`;
+    const rows = (await pool.query(`SELECT * FROM (
+      SELECT token,visitor,path,created_at,source,medium,explicit,visible_seconds,false AS historical,'' AS referrer
+      FROM analytics_journey_pages WHERE ${bounds}
+      UNION ALL
+      SELECT NULL AS token,visitor,path,created_at,traffic_source AS source,traffic_medium AS medium,false,NULL,true,referrer
+      FROM filtered_page_views WHERE journey_token IS NULL AND ${bounds}
+    ) visits ORDER BY created_at,token,visitor,path LIMIT 5001`,[date])).rows;
+    const clicks = (await pool.query(`SELECT c.token,c.target,c.position FROM analytics_journey_clicks c
+      JOIN analytics_journey_pages j ON j.token=c.token WHERE ${bounds}
+      ORDER BY c.position LIMIT 10000`,[date])).rows;
+    return buildDaily(date,rows,clicks);
+  }
   function register(app) {
     app.get('/reader-tracking.js',(req,res)=>res.type('js').send(fs.readFileSync(path.join(__dirname,'reader-tracking.js'),'utf8')));
     app.post('/api/track',record);
   }
-  return {initialize,middleware,register,summary};
+  return {initialize,middleware,register,summary,daily};
 }
-module.exports = {createAnalytics,publicPath,excluded,markAdmin};
+function buildDaily(date,rows,clicks) {
+  const clickMap = new Map(), latest = new Map(), visitors = new Set(), sessions = [], pages = new Map(), sources = new Map(), ctas = new Map();
+  for (const c of clicks) { const list=clickMap.get(c.token)||[];list.push({target:c.target,position:c.position});clickMap.set(c.token,list); }
+  for (const r of rows.slice(0,5000)) {
+    visitors.add(r.visitor);
+    const time = new Date(r.created_at).getTime(), fallback = classifySource('/',r.referrer), source = r.source || fallback.source;
+    let session = latest.get(r.visitor);
+    if (!session || time-session.last > WINDOW_MS || (r.explicit && session.source!==source)) {
+      session={number:sessions.length+1,source,medium:r.medium||fallback.medium,last:time,entries:[]};
+      latest.set(r.visitor,session);sessions.push(session);
+      sources.set(source,(sources.get(source)||0)+1);
+    }
+    session.last=time;
+    const actions=clickMap.get(r.token)||[];
+    session.entries.push({path:r.path,at:r.created_at,seconds:r.visible_seconds??null,historical:r.historical,actions});
+    const page=pages.get(r.path)||{path:r.path,views:0,browsers:new Set()};page.views++;page.browsers.add(r.visitor);pages.set(r.path,page);
+    for (const c of actions) { const key=JSON.stringify([r.path,c.target,c.position]);const item=ctas.get(key)||{article:r.path,target:c.target,position:c.position,clicks:0};item.clicks++;ctas.set(key,item); }
+  }
+  return {date,visitors:visitors.size,views:Math.min(rows.length,5000),limited:rows.length>5000,
+    sessions:sessions.reverse().map(({last,...s})=>s),
+    pages:[...pages.values()].map(({browsers,...p})=>({...p,visitors:browsers.size})).sort((a,b)=>b.views-a.views),
+    sources:[...sources].map(([source,sessions])=>({source,sessions})).sort((a,b)=>b.sessions-a.sessions),
+    ctas:[...ctas.values()].sort((a,b)=>b.clicks-a.clicks)};
+}
+module.exports = {createAnalytics,publicPath,excluded,markAdmin,buildDaily};

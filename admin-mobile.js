@@ -33,12 +33,33 @@
     if(!rows.length)return '<p>No recorded visits in this period.</p>';
     return `<table class="mobile-table"><thead><tr>${columns.map(c=>`<th scope="col">${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${columns.map(c=>`<td>${esc(typeof c[1]==='function'?c[1](r):r[c[1]])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   }
+  const pacificToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const timeOf=x=>new Date(x).toLocaleTimeString('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',minute:'2-digit',second:'2-digit'});
+  const duration=seconds=>seconds==null?'Time not recorded':seconds<60?seconds+' sec visible':Math.floor(seconds/60)+'m '+seconds%60+'s visible';
+  const pageName=p=>p==='/'?'Home':p.startsWith('/blog/')?'Blog: '+p.slice(6).replace(/-/g,' '):p.slice(1).replace(/-/g,' ');
+  let selectedDay=pacificToday();
+  async function dailyTraffic(root,day) {
+    const target=root.querySelector('#daily-traffic-result');
+    target.textContent='Loading daily activity…';
+    try {
+      const d=await request('traffic?date='+encodeURIComponent(day));
+      if(root.querySelector('#traffic-day')?.value!==day || !target.isConnected)return;
+      target.innerHTML=`<div class="mobile-stats">${card('Visitors',d.visitors,'Anonymous browsers')}${card('Page visits',d.views,'Includes repeat visits where recorded')}${card('Visit sessions',d.sessions.length,'30-minute inactivity rule')}</div>
+      ${d.limited?'<p>Showing the first 5,000 page visits; totals are partial.</p>':''}
+      <details open><summary>How visitors found Luce Healing</summary>${rowsTable(d.sources,[['Source','source'],['Sessions','sessions']])}<p>Direct / unknown means no source was available. It does not prove they typed the website address.</p></details>
+      <details open><summary>Individual visitor journeys</summary>${d.sessions.length?d.sessions.map(v=>`<details class="mobile-post"><summary>Visit #${v.number} · ${esc(v.source)} · ${esc(timeOf(v.entries[0].at))}</summary><p>${esc(v.medium)} · ${v.entries.length} recorded page visit(s)</p><p>First recorded page: <strong>${esc(pageName(v.entries[0].path))}</strong></p><ol>${v.entries.map(e=>`<li><strong>${esc(pageName(e.path))}</strong><br><small>${esc(timeOf(e.at))} · ${esc(duration(e.seconds))}${e.historical?' · historical filtered view':''}</small>${e.actions.map(a=>`<p>Clicked ${esc(pageName(a.target))} (link ${a.position})</p>`).join('')}</li>`).join('')}</ol></details>`).join(''):'<p>No visits were recorded for this day.</p>'}</details>
+      <details><summary>Pages and articles viewed</summary>${rowsTable(d.pages,[['Page',r=>pageName(r.path)],['Visitors','visitors'],['Visits','views']])}</details>
+      <details><summary>Blog links and calls to action</summary>${rowsTable(d.ctas,[['Article',r=>pageName(r.article)],['Clicked',r=>pageName(r.target)],['Link #','position'],['Clicks','clicks']])}<p>These are observed link clicks, not completed signups or payments. Older visits have no click or duration records.</p></details>
+      <p>Visits are anonymous estimates. Source, first page, duration and steps may be incomplete because of tracking restrictions or earlier filtered counting. Unknown search keywords and locations are not guessed.</p>
+      <p><a href="https://search.google.com/search-console/performance/search-analytics" target="_blank" rel="noopener noreferrer">Google Search Console: search queries and page indexing</a> (requires your verified Google property; not individual visitor keywords).</p>`;
+    } catch(e) {if(target.isConnected)target.textContent=e.message;}
+  }
   async function traffic() {
     const root=document.getElementById('admin-traffic')||document.getElementById('trafficTab');if(!root)return;
     root.innerHTML='<p role="status">Loading traffic…</p>';
     try {
       const data=await request('traffic');
-      root.innerHTML=`<h2>Website traffic</h2><p>Today uses Pacific Time. Other periods are rolling days.</p><div class="mobile-stats traffic-cards">${data.periods.map(p=>`<article class="mobile-stat"><h3>${esc(p.label)}</h3><strong>${p.visitors} visitors</strong><span>${p.views} page views</span><small>Visitors: ${comparison(p,'visitors')}<br>Views: ${comparison(p,'views')}<br>Compared with ${p.label==='Today'?'all of yesterday':'the preceding equal period'}${new Date(data.startedAt)>new Date(p.previous_at)?'<br>Limited history: tracking began within this comparison.':''}</small></article>`).join('')}</div>
+      root.innerHTML=`<h2>Website traffic</h2><section class="admin-card"><h3>Daily visitor activity</h3><label for="traffic-day">Choose a day (Pacific Time)</label><input id="traffic-day" type="date" max="${esc(pacificToday())}" value="${esc(selectedDay)}" style="width:100%;font-size:18px;padding:10px;margin:8px 0"><div class="mobile-actions"><button id="traffic-today">Today</button><button id="traffic-day-refresh">Refresh day</button></div><div id="daily-traffic-result" aria-live="polite"></div></section><h3>Overall traffic trends</h3><p>Today uses Pacific Time. Other periods are rolling days.</p><div class="mobile-stats traffic-cards">${data.periods.map(p=>`<article class="mobile-stat"><h3>${esc(p.label)}</h3><strong>${p.visitors} visitors</strong><span>${p.views} page views</span><small>Visitors: ${comparison(p,'visitors')}<br>Views: ${comparison(p,'views')}<br>Compared with ${p.label==='Today'?'all of yesterday':'the preceding equal period'}${new Date(data.startedAt)>new Date(p.previous_at)?'<br>Limited history: tracking began within this comparison.':''}</small></article>`).join('')}</div>
       <details><summary>Most visited articles · 30 days</summary>${rowsTable(data.topArticles,[['Article',r=>r.path.replace('/blog/','').replace(/-/g,' ')],['Visitors','visitors'],['Views','views']])}</details>
       <details><summary>Traffic sources · 30 days</summary>${rowsTable(data.trafficSources,[['Source','source'],['Views','views']])}<p>Direct / unknown includes apps that hide their source. Sources follow a browser for up to 30 minutes of inactivity.</p></details>
       <details><summary>Daily trend · 30 days</summary>${rowsTable(data.dailyTrend,[['Day','date'],['Visitors','visitors'],['Views','views']])}</details>
@@ -47,6 +68,12 @@
       <details><summary>All-time pages and referring websites</summary>${rowsTable(data.topPages,[['Page','path'],['Views','views']])}${rowsTable(data.topReferrers,[['Referrer','referrer'],['Views','views']])}</details>
       <details><summary>How traffic is counted</summary><p>Tracking since ${date(data.startedAt)}. Dates before tracking began have no history; zeros there do not mean no visitors. Unique visitors estimate browsers, not people. Repeat views of the same page count at most once per browser every 30 minutes. Recognized admin browsers and obvious bots are excluded. Blocked scripts or cookies may undercount; sophisticated bots may remain.</p><p>${data.total} filtered page views · ${data.unique_total} unique browsers all time. ${data.legacyTotal} Legacy Website Events are preserved separately.</p></details><button id="mobile-traffic-refresh">Refresh traffic</button>`;
       root.querySelector('#mobile-traffic-refresh').onclick=traffic;
+      const picker=root.querySelector('#traffic-day');
+      const loadDay=()=>{if(picker.value){selectedDay=picker.value;dailyTraffic(root,selectedDay);}};
+      picker.onchange=loadDay;
+      root.querySelector('#traffic-today').onclick=()=>{picker.value=pacificToday();loadDay();};
+      root.querySelector('#traffic-day-refresh').onclick=loadDay;
+      loadDay();
       try {
         const [s,m]=await Promise.all([request('newsletter/subscribers'),request('membership/members')]);
         const cutoff=Date.now()-30*86400000;

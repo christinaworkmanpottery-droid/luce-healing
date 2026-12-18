@@ -38,3 +38,15 @@ test('membership signup summary leads the existing editor and preserves account 
  assert(w.document.getElementById('mb-save'));assert(w.document.getElementById('mb-publish'));assert(w.document.getElementById('mb-schedule'));
  dom.window.close();
 });
+
+test('daily traffic shows selected-day anonymous journey, source and CTA details',async()=>{
+ const dom=new JSDOM('<div id="adminScreen"><div class="tabs"></div><div id="blogTab"><div id="postsList"></div></div></div>',{runScripts:'outside-only',url:'https://lucehealing.com/admin'}),w=dom.window,calls=[];
+ w.eval("var adminPw='test-only';function switchTab(){};async function doLogin(){};");
+ w.fetch=async url=>{calls.push(url);return {ok:true,json:async()=>url.includes('traffic?date=')?{visitors:1,views:2,sessions:[{number:1,source:'Google',medium:'Search',entries:[{path:'/blog/forecast',at:'2026-12-18T17:00:00Z',seconds:90,actions:[{target:'/reading',position:2}]},{path:'/reading',at:'2026-12-18T17:02:00Z',seconds:null,actions:[]}]}],pages:[{path:'/reading',views:1,visitors:1}],sources:[{source:'Google',sessions:1}],ctas:[{article:'/blog/forecast',target:'/reading',position:2,clicks:1}]}:url.includes('traffic?')?traffic:url.includes('newsletter')?subs:members}};
+ w.eval(source('admin-mobile.js'));await w.loadAdminTraffic();await tick();
+ const root=w.document.getElementById('trafficTab'),picker=root.querySelector('#traffic-day');
+ assert.match(root.textContent,/Google/);assert.match(root.textContent,/Blog: forecast/);assert.match(root.textContent,/1m 30s visible/);assert.match(root.textContent,/Clicked reading/);
+ picker.value='2026-12-17';picker.dispatchEvent(new w.Event('change'));await tick();
+ assert(calls.some(u=>u.includes('traffic?date=2026-12-17')));
+ dom.window.close();
+});
