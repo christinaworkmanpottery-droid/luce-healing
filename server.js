@@ -740,14 +740,19 @@ app.post('/api/booking/checkout', async (req, res) => {
       productName = `${durationInt}-Minute Energy Healing Session${packLabel}${formatLabel}${discountLabel}`;
     }
 
+    const taxEnabled=process.env.STRIPE_AUTOMATIC_TAX_ENABLED==='true'&&Date.now()>=Date.parse('2027-01-01T08:00:00Z');
+    const taxCode=process.env[isChartReading ? 'STRIPE_CHART_TAX_CODE' : 'STRIPE_HEALING_TAX_CODE'];
+    if(taxEnabled&&!/^txcd_\d+$/.test(taxCode||''))return res.status(503).json({error:'Tax configuration requires review.'});
     const session = await stripe.checkout.sessions.create({
       billing_address_collection: 'required',
+      ...(taxEnabled?{automatic_tax:{enabled:true}}:{}),
       payment_method_types: ['card'],
       mode: 'payment',
       line_items: [{
         price_data: {
           currency: 'usd',
-          product_data: { name: productName, description: isChartReading ? 'Written reading delivered by email. Included consultations are arranged separately.' : `Date: ${date}, Time: ${time} PT, Format: ${session_format}` },
+          ...(taxEnabled?{tax_behavior:'exclusive'}:{}),
+          product_data: { ...(taxEnabled?{tax_code:taxCode}:{}), name: productName, description: isChartReading ? 'Written reading delivered by email. Included consultations are arranged separately.' : `Date: ${date}, Time: ${time} PT, Format: ${session_format}` },
           unit_amount: priceAmount
         },
         quantity: 1
@@ -1782,14 +1787,19 @@ app.post('/api/astrology-reading/checkout', async (req, res) => {
     if (order.stripe_payment_status==='complimentary') return res.json({complimentary:true,orderId:order.id});
     if (!stripe) return res.status(503).json({error:'Your request was recorded, but payment is temporarily unavailable. Contact Christina before submitting again.'});
     const domain = process.env.DOMAIN || 'http://localhost:3000';
+    const taxEnabled=process.env.STRIPE_AUTOMATIC_TAX_ENABLED==='true'&&Date.now()>=Date.parse('2027-01-01T08:00:00Z');
+    const taxCode=process.env['STRIPE_READING_TAX_CODE'];
+    if(taxEnabled&&!/^txcd_\d+$/.test(taxCode||''))return res.status(503).json({error:'Tax configuration requires review.'});
     const session = await stripe.checkout.sessions.create({
       billing_address_collection: 'required',
+      ...(taxEnabled?{automatic_tax:{enabled:true}}:{}),
       ...(!promoCode && Number(order.checkout_amount) === 2640 ? require('./promotion-deadline').nativeCheckoutDeadline(Date.now()) : {}),
       payment_method_types: ['card'],
       line_items: [{
         price_data: {
           currency: 'usd',
-          product_data: {
+          ...(taxEnabled?{tax_behavior:'exclusive'}:{}),
+          product_data: { ...(taxEnabled?{tax_code:taxCode}:{}),
             name: 'One Question Astrology Reading',
             description: `Personalized birth chart reading for ${name}. Delivered by email within 1–3 days.`
           },
@@ -1850,13 +1860,18 @@ app.post('/api/forecast/checkout', async (req, res) => {
     const label = labels[forecastType];
     const domain = process.env.DOMAIN || 'http://localhost:3000';
 
+    const taxEnabled=process.env.STRIPE_AUTOMATIC_TAX_ENABLED==='true'&&Date.now()>=Date.parse('2027-01-01T08:00:00Z');
+    const taxCode=process.env['STRIPE_FORECAST_TAX_CODE'];
+    if(taxEnabled&&!/^txcd_\d+$/.test(taxCode||''))return res.status(503).json({error:'Tax configuration requires review.'});
     const session = await stripe.checkout.sessions.create({
       billing_address_collection: 'required',
+      ...(taxEnabled?{automatic_tax:{enabled:true}}:{}),
       payment_method_types: ['card'],
       line_items: [{
         price_data: {
           currency: 'usd',
-          product_data: { name: label, description: `Personalized astrology forecast for ${name}` },
+          ...(taxEnabled?{tax_behavior:'exclusive'}:{}),
+          product_data: { ...(taxEnabled?{tax_code:taxCode}:{}), name: label, description: `Personalized astrology forecast for ${name}` },
           unit_amount: price
         },
         quantity: 1
