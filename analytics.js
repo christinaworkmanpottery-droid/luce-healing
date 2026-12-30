@@ -8,7 +8,7 @@ const publicPages = new Set(['/', '/blog', '/reading', '/forecast', '/subscribe'
 function publicPath(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null;
   let url; try { url = new URL(value, 'https://analytics.invalid'); } catch { return null; }
-  if ([...url.searchParams.keys()].some(k => /preview|admin|password|edit|token|session_id/i.test(k)) || /admin|preview|edit/i.test(url.hash)) return null;
+  if ([...url.searchParams.keys()].some(k => /preview|admin|password|edit|token|session_id|internal/i.test(k)) || /admin|preview|edit/i.test(url.hash)) return null;
   const p = url.pathname.replace(/\.html$/, '').replace(/\/$/, '') || '/';
   if (p === '/index') return '/';
   return publicPages.has(p) || /^\/blog\/[a-z0-9][a-z0-9-]*$/i.test(p) ? p : null;
@@ -20,8 +20,8 @@ function excluded(req) {
   const ua = req.headers['user-agent'] || '';
   return !/Mozilla\/5\.0/.test(ua) || /bot|crawl|spider|preview|slurp|scanner|headless|lighthouse|uptime|monitor|pingdom|facebookexternalhit|facebot|whatsapp|telegram|discord|slack|curl|wget|python|httpclient|selenium|playwright|puppeteer/i.test(ua) ||
     /prefetch|prerender/i.test((req.headers.purpose || '') + (req.headers['sec-purpose'] || '')) ||
-    req.headers['sec-gpc'] === '1' || req.headers.dnt === '1' || cookies(req).luce_analytics_admin === '1' || /\/(admin|api\/admin)(?:[/.?#]|$)/i.test(req.headers.referer || '') ||
-    Object.keys(req.query || {}).some(k => /preview|admin|password|edit|token|session_id/i.test(k));
+    req.headers['sec-gpc'] === '1' || req.headers.dnt === '1' || (cookies(req).luce_analytics_admin === '1' || cookies(req).luce_analytics_internal === '1') || /\/(admin|api\/admin)(?:[/.?#]|$)/i.test(req.headers.referer || '') ||
+    Object.keys(req.query || {}).some(k => /preview|admin|password|edit|token|session_id|internal/i.test(k));
 }
 function markAdmin(req, res) {
   res.cookie('luce_analytics_admin', '1', {httpOnly:true, sameSite:'lax', secure:req.secure || req.headers['x-forwarded-proto'] === 'https', maxAge:365*86400000, path:'/'});
@@ -52,6 +52,13 @@ function createAnalytics({pool, clock = () => Date.now()}) {
 
   }
   function middleware(req,res,next) {
+    // Explicit, browser-local analytics opt-out for owner and voluntary testers.
+    if (req.method === 'GET' && req.path === '/' && ['1','0'].includes(req.query?.internal)) {
+      const options={httpOnly:true,sameSite:'lax',secure:req.secure || req.headers['x-forwarded-proto'] === 'https',path:'/'};
+      if(req.query.internal==='1') res.cookie('luce_analytics_internal','1',{...options,maxAge:365*86400000});
+      else res.clearCookie('luce_analytics_internal',options);
+      return res.redirect(303,'/');
+    }
     if (/^\/admin(?:[/.]|$)/.test(req.path)) markAdmin(req,res);
     const send = res.send.bind(res);
     res.send = body => {
@@ -181,11 +188,27 @@ function createAnalytics({pool, clock = () => Date.now()}) {
       ORDER BY c.position LIMIT 10000`,[date])).rows;
     return buildDaily(date,rows,clicks);
   }
+  // Aggregate only: no payment operations, customer identities, or production writes.
+  async function conversionSummary() {
+    const [orders,funnel,booking] = await Promise.all([
+      pool.query(`WITH recent_orders AS (
+ SELECT 'Ask One Question' AS service,stripe_session_id AS checkout_id,stripe_payment_status AS payment_state FROM astrology_reading_orders WHERE created_at>=NOW()-INTERVAL '30 days' AND stripe_session_id IS NOT NULL AND stripe_session_id<>''
+ UNION ALL SELECT 'Forecast',stripe_session_id,stripe_payment_status FROM forecast_orders WHERE created_at>=NOW()-INTERVAL '30 days' AND stripe_session_id IS NOT NULL AND stripe_session_id<>''
+ UNION ALL SELECT 'Gift reading',stripe_session_id,payment_status FROM reading_gifts WHERE created_at>=NOW()-INTERVAL '30 days' AND stripe_session_id IS NOT NULL AND stripe_session_id<>''
+ UNION ALL SELECT 'Monthly reading',r.checkout_id,CASE WHEN r.paid_at IS NOT NULL AND r.payment_id IS NOT NULL AND r.amount>0 THEN 'paid' ELSE 'pending' END FROM luce_purchased_readings r JOIN luce_members m ON m.id=r.purchaser_id WHERE r.created_at>=NOW()-INTERVAL '30 days' AND COALESCE(m.is_test,false)=false AND r.checkout_id IS NOT NULL AND r.checkout_id<>''
+ ), services AS (SELECT unnest(ARRAY['Ask One Question','Forecast','Gift reading','Monthly reading']) AS service)
+ SELECT s.service,COUNT(DISTINCT o.checkout_id)::int AS checkout_records,COUNT(DISTINCT o.checkout_id) FILTER(WHERE o.payment_state='paid')::int AS paid_records
+ FROM services s LEFT JOIN recent_orders o USING(service) GROUP BY s.service ORDER BY s.service`),
+      pool.query(`SELECT COUNT(DISTINCT visitor) FILTER(WHERE path='/')::int AS home_browsers,COUNT(DISTINCT visitor) FILTER(WHERE path IN ('/personalized-monthly-reading','/reading','/forecast','/gift','/astrology-membership','/sessions','/readings'))::int AS service_browsers,COUNT(DISTINCT visitor) FILTER(WHERE EXISTS(SELECT 1 FROM analytics_journey_clicks c WHERE c.token=j.token AND c.target IN ('/personalized-monthly-reading','/reading','/forecast','/gift','/astrology-membership','/sessions','/readings')))::int AS service_click_browsers,COUNT(DISTINCT visitor) FILTER(WHERE lower(source) IN ('chatgpt','openai','chatgpt.com','chat.openai.com'))::int AS ai_tagged_browsers FROM analytics_journey_pages j WHERE created_at>=NOW()-INTERVAL '30 days'`),
+      pool.query(`SELECT COUNT(DISTINCT stripe_session_id)::int AS paid_records FROM bookings WHERE created_at>=NOW()-INTERVAL '30 days' AND stripe_payment_status='paid' AND stripe_session_id IS NOT NULL AND stripe_session_id<>''`)
+    ]);
+    return {orders:orders.rows,journey:funnel.rows[0],booking:booking.rows[0]};
+  }
   function register(app) {
     app.get('/reader-tracking.js',(req,res)=>res.type('js').send(fs.readFileSync(path.join(__dirname,'reader-tracking.js'),'utf8')));
     app.post('/api/track',record);
   }
-  return {initialize,middleware,register,summary,daily};
+  return {initialize,middleware,register,summary,daily,conversionSummary};
 }
 function buildDaily(date,rows,clicks) {
   const clickMap = new Map(), latest = new Map(), visitors = new Set(), sessions = [], pages = new Map(), sources = new Map(), ctas = new Map();
