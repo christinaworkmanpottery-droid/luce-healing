@@ -141,6 +141,25 @@ test('homepage conversion clicks use the existing journey tables; unsupported de
  await h.send(home,{path:'/',target:'/admin',position:1});
  await h.send(home,{path:'/',target:'/gift',position:101});
  const rows=(await h.db.query('SELECT target,position FROM analytics_journey_clicks ORDER BY target')).rows;
- assert.deepEqual(rows.map(r=>r.target),['/#newsletter','/personalized-monthly-reading','/reading']);
+ assert.deepEqual(rows.map(r=>r.target).sort(),['/#newsletter','/personalized-monthly-reading','/reading']);
  assert.equal((await h.service.summary()).total,1);
 }finally{await h.close();}});
+
+test('actual admin mobile traffic interface renders conversion coverage and exclusion links',async()=>{
+ const {JSDOM}=require('jsdom');
+ const dom=new JSDOM('<div id="admin-traffic"></div>',{url:'https://lucehealing.com/admin',runScripts:'outside-only'});
+ const w=dom.window;
+ const payload={periods:[],topArticles:[],trafficSources:[],dailyTrend:[],weeklyTrend:[],topPages:[],topReferrers:[],startedAt:new Date().toISOString(),total:0,unique_total:0,legacyTotal:0,
+   conversion:{journey:{home_browsers:3,service_browsers:1,service_click_browsers:1,ai_tagged_browsers:1},orders:[{service:'Monthly reading',checkout_records:1,paid_records:0}],booking:{paid_records:0}}};
+ w.fetch=async(path)=>({ok:true,json:async()=>path.includes('traffic?date=')?{visitors:0,views:0,sessions:[],pages:[],sources:[],ctas:[]}:path.includes('traffic')?payload:[]});
+ try {
+  w.eval(fs.readFileSync(require.resolve('../admin-mobile'),'utf8'));
+  await w.loadAdminTraffic();
+  const root=w.document.querySelector('#admin-traffic');
+  assert.match(root.textContent,/Reading & booking conversion/);assert.match(root.textContent,/Browsers clicking service links/);
+  assert.match(root.textContent,/Monthly reading/);assert.match(root.textContent,/Not captured/);
+  assert.match(root.textContent,/not a matched customer funnel/);
+  assert.ok(root.querySelector('a[href="/?internal=1"]'));
+  assert.ok(root.querySelector('a[href="/?internal=0"]'));
+ }finally{w.close();}
+});
