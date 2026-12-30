@@ -91,8 +91,11 @@ function createAnalytics({pool, clock = () => Date.now()}) {
       if (!referrer && typeof r==='string') referrer=r;
       const attribution = classifySource(req.body.path, referrer, origin.host);
       const seconds = Number.isInteger(req.body.seconds) && req.body.seconds >= 0 && req.body.seconds <= 1800 ? req.body.seconds : null;
-      const target = publicPath(req.body.target);
-      const cta = p.startsWith('/blog/') && ['/subscribe','/reading','/forecast','/personalized-monthly-reading','/astrology-membership'].includes(target)
+      const homeAnchors = ['/#blog','/#newsletter','/#offerings'];
+      const target = p === '/' && homeAnchors.includes(req.body.target) ? req.body.target : publicPath(req.body.target);
+      const blogTargets = ['/subscribe','/reading','/forecast','/personalized-monthly-reading','/astrology-membership'];
+      const homeTargets = [...blogTargets,'/gift','/readings','/pricing','/sessions','/about','/blog',...homeAnchors];
+      const cta = ((p === '/' && homeTargets.includes(target)) || (p.startsWith('/blog/') && blogTargets.includes(target)))
         && Number.isInteger(req.body.position) && req.body.position >= 1 && req.body.position <= 100;
 
       // Atomic rolling-window gate handles concurrent refreshes/tabs and survives deployments.
