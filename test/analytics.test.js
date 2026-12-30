@@ -130,3 +130,17 @@ test('legacy daily history contains recorded paths without inventing timing or c
    assert(d.sessions[0].entries.every(e=>e.historical&&e.seconds===null));assert.equal(d.ctas.length,0);
  }finally{await h.close();}
 });
+
+test('homepage conversion clicks use the existing journey tables; unsupported destinations are ignored',async()=>{const h=await harness();try{
+ const home=await h.get('/');
+ assert(home.token);
+ await h.send(home,{path:'/',target:'/personalized-monthly-reading',position:1});
+ await h.send(home,{path:'/',target:'/reading',position:1});
+ await h.send(home,{path:'/#newsletter',target:'/#newsletter',position:1});
+ await h.send(home,{path:'/',target:'/reading',position:1});
+ await h.send(home,{path:'/',target:'/admin',position:1});
+ await h.send(home,{path:'/',target:'/gift',position:101});
+ const rows=(await h.db.query('SELECT target,position FROM analytics_journey_clicks ORDER BY target')).rows;
+ assert.deepEqual(rows.map(r=>r.target),['/#newsletter','/personalized-monthly-reading','/reading']);
+ assert.equal((await h.service.summary()).total,1);
+}finally{await h.close();}});
