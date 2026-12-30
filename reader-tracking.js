@@ -2,7 +2,10 @@
   const token = document.currentScript?.dataset.token;
   let sent = false, timer, activeSince = null, elapsed = 0;
   const originalPath = location.pathname + location.search;
-  const targets = new Set(['/subscribe','/reading','/forecast','/personalized-monthly-reading','/astrology-membership']);
+  const blogTargets = new Set(['/subscribe','/reading','/forecast','/personalized-monthly-reading','/astrology-membership']);
+  const home = ['/', '/index.html'].includes(location.pathname);
+  const homeAnchors = new Set(['#blog','#newsletter','#offerings']);
+  const targets = home ? new Set([...blogTargets,'/gift','/readings','/pricing','/sessions','/about','/blog',...Array.from(homeAnchors,h=>'/'+h)]) : blogTargets;
   function isAdmin() {
     if (/admin|preview|edit/i.test(location.hash) || /preview|admin|password|edit|token|session_id/i.test(location.search)) return true;
     if (navigator.globalPrivacyControl || navigator.doNotTrack === '1') return true;
@@ -34,10 +37,10 @@
   window.addEventListener('pagehide',finish);
   window.addEventListener('hashchange',schedule);
   document.addEventListener('click',event=>{
-    if (!originalPath.startsWith('/blog/') || isAdmin() || document.visibilityState !== 'visible') return;
+    if ((!home && !originalPath.startsWith('/blog/')) || isAdmin() || document.visibilityState !== 'visible') return;
     const a=event.target.closest?.('a[href]');
     if (!a) return;
-    const targetOf=link=>{try{const u=new URL(link.href,location.href);return u.origin===location.origin||['lucehealing.com','www.lucehealing.com'].includes(u.hostname)?u.pathname.replace(/\.html$/,'').replace(/\/$/,''):'';}catch{return ''}};
+    const targetOf=link=>{try{const u=new URL(link.href,location.href);if (u.origin!==location.origin && !['lucehealing.com','www.lucehealing.com'].includes(u.hostname)) return ''; const p=u.pathname.replace(/\.html$/,'').replace(/\/$/,'')||'/'; if(home && (p==='/'||p==='/index') && homeAnchors.has(u.hash))return '/'+u.hash;return p;}catch{return ''}};
     const target=targetOf(a);
     if (!targets.has(target)) return;
     const matching=[...document.querySelectorAll('a[href]')].filter(link=>targetOf(link)===target);
