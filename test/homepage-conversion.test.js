@@ -30,3 +30,27 @@ test('blog capture is preserved; preview, administrative hash and privacy prefer
   const x=browser(path,['/reading'],{navigator});x.click(0);assert.equal(x.calls.length,0);
  }
 });
+
+test('internal-browser exclusion persists and does not change admin authentication',()=>{
+ const {createAnalytics,excluded,publicPath}=require('../analytics');
+ const analytics=createAnalytics({pool:{}});
+ let actions=[];
+ const req={method:'GET',path:'/',query:{internal:'1'},headers:{'user-agent':'Mozilla/5.0','x-forwarded-proto':'https'},secure:true};
+ const res={send(){},cookie:(...args)=>actions.push(['cookie',...args]),clearCookie:(...args)=>actions.push(['clear',...args]),redirect:(...args)=>actions.push(['redirect',...args])};
+ analytics.middleware(req,res,()=>assert.fail('should redirect'));
+ assert.equal(actions[0][1],'luce_analytics_internal');assert.equal(actions[0][2],'1');assert.equal(actions[0][3].httpOnly,true);assert.equal(actions[0][3].secure,true);assert.deepEqual(actions[1],['redirect',303,'/']);
+ assert.equal(excluded({...req,query:{},headers:{...req.headers,cookie:'luce_analytics_internal=1'}}),true);
+ assert.equal(excluded({...req,query:{},headers:{...req.headers,cookie:'luce_analytics_admin=1'}}),true);
+ assert.equal(excluded({...req,query:{},headers:req.headers}),false);
+ assert.equal(publicPath('/?internal=1'),null);
+ actions=[];analytics.middleware({...req,query:{internal:'0'}},res,()=>assert.fail('should redirect'));assert.equal(actions[0][0],'clear');assert.equal(actions[0][1],'luce_analytics_internal');
+});
+test('conversion reporting is aggregate-only, independent of payment or customer writes',async()=>{
+ const {createAnalytics}=require('../analytics');
+ const sqls=[];
+ const analytics=createAnalytics({pool:{query:async sql=>{sqls.push(sql);if(sql.includes('recent_orders'))return {rows:[{service:'Forecast',checkout_records:2,paid_records:1}]};if(sql.includes('home_browsers'))return {rows:[{home_browsers:4,service_browsers:2,service_click_browsers:1,ai_tagged_browsers:1}]};return{rows:[{paid_records:0}]};}}});
+ const data=await analytics.conversionSummary();
+ assert.equal(data.orders[0].checkout_records,2);assert.equal(data.journey.home_browsers,4);assert.equal(data.booking.paid_records,0);assert.equal(sqls.length,3);
+ for(const sql of sqls){assert.match(sql,/^(SELECT|WITH)/);assert.doesNotMatch(sql,/\b(INSERT|UPDATE|DELETE|ALTER|DROP)\b/i);}
+ assert.ok(sqls[0].includes('COALESCE(m.is_test,false)=false'));
+});
