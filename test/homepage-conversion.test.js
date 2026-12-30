@@ -54,3 +54,20 @@ test('conversion reporting is aggregate-only, independent of payment or customer
  for(const sql of sqls){assert.match(sql,/^(SELECT|WITH)/);assert.doesNotMatch(sql,/\b(INSERT|UPDATE|DELETE|ALTER|DROP)\b/i);}
  assert.ok(sqls[0].includes('COALESCE(m.is_test,false)=false'));
 });
+
+test('mobile admin conversion display handles zero and unavailable checkout data',async()=>{
+ const nodes=new Map();const node=id=>{if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',value:'2026-12-30',isConnected:true});return nodes.get(id);};
+ const root=node('admin-traffic');root.querySelector=selector=>node(selector);
+ const window={};const payload={periods:[],topArticles:[],trafficSources:[],dailyTrend:[],weeklyTrend:[],topPages:[],topReferrers:[],startedAt:'2026-12-01',total:0,unique_total:0,legacyTotal:0,
+ conversion:{journey:{home_browsers:2,service_browsers:1,service_click_browsers:0,ai_tagged_browsers:1},orders:[{service:'Monthly reading',checkout_records:0,paid_records:0}],booking:{paid_records:0}}};
+ const document={getElementById:id=>id==='admin-traffic'?root:null};
+ const fetch=async url=>({ok:true,json:async()=>url.includes('traffic?date=')?{visitors:0,views:0,sessions:[],pages:[],sources:[],ctas:[]}:url.includes('traffic')?payload:[]});
+ vm.runInNewContext(read('admin-mobile.js'),{window,document,fetch,Intl,Date,encodeURIComponent});
+ await window.loadAdminTraffic();
+ assert.match(root.innerHTML,/Reading &amp; booking conversion/);
+ assert.match(root.innerHTML,/Browsers clicking service links/);assert.match(root.innerHTML,/Monthly reading/);
+ assert.match(root.innerHTML,/Not captured/);assert.match(root.innerHTML,/not a matched customer funnel/);
+ assert.match(root.innerHTML,/href="\/\?internal=1"/);assert.match(root.innerHTML,/href="\/\?internal=0"/);
+ delete payload.conversion;await window.loadAdminTraffic();
+ assert.match(root.innerHTML,/Reading conversion data unavailable/);
+});
