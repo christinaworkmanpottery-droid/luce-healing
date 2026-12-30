@@ -805,6 +805,13 @@ body.home-editorial .hero .reading-intro{color:#513760;font-size:15px;line-heigh
 </div>
 </div>
 <div class="admin-card" style="margin-top:20px;">
+<h3>Reading &amp; booking conversion — last 30 days</h3>
+<p>Recorded journeys and order records are separate measures, not a matched customer funnel. Paid records may include owner tests. Historical traffic is preserved; journey coverage is incomplete.</p>
+<div id="traffic-conversions" aria-live="polite">Loading conversion data…</div>
+<p><a href="/?internal=1" target="_blank" rel="noopener">Exclude this browser from future analytics</a> · <a href="/?internal=0" target="_blank" rel="noopener">Remove explicit exclusion</a></p>
+<p>Share the exclusion link only with known internal testers, not general customers. Admin and privacy exclusions still apply. Existing visits are not deleted.</p>
+</div>
+<div class="admin-card" style="margin-top:20px;">
 <h3>📈 Daily Views (Last 30 Days)</h3>
 <div id="traffic-daily" style="max-height:300px;overflow-y:auto;"></div>
 </div>
@@ -2486,6 +2493,28 @@ body.home-editorial .hero .reading-intro{color:#513760;font-size:15px;line-heigh
             try {
                 const response = await fetch(`/api/admin/traffic?password=${encodeURIComponent(adminPassword)}`);
                 const data = await response.json();
+                if (!response.ok) throw new Error('Unable to load traffic.');
+                const conversionEl=document.getElementById('traffic-conversions');
+                conversionEl.replaceChildren();
+                const conversion=data.conversion;
+                if(!conversion) conversionEl.textContent='Conversion data unavailable.';
+                else {
+                    const j=conversion.journey||{};
+                    const addLine=(label,value)=>{const p=document.createElement('p');p.textContent=label+': '+(value??'Unavailable');conversionEl.append(p);};
+                    addLine('Homepage browsers (recorded journeys)',j.home_browsers);
+                    addLine('Browsers viewing service pages (recorded journeys)',j.service_browsers);
+                    addLine('Browsers clicking service links (recorded journeys)',j.service_click_browsers);
+                    addLine('ChatGPT / OpenAI-tagged browsers (may include genuine referrals)',j.ai_tagged_browsers);
+                    const table=document.createElement('table');table.className='calendar-table';
+                    const head=table.createTHead().insertRow();
+                    ['Service','Checkout records','Paid records'].forEach(label=>{const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);});
+                    const body=table.createTBody();
+                    for(const row of [...conversion.orders,{service:'Session bookings',checkout_records:'Not captured',paid_records:conversion.booking?.paid_records}]){
+                        const tr=body.insertRow();for(const value of [row.service,row.checkout_records,row.paid_records])tr.insertCell().textContent=value??'Unavailable';
+                    }
+                    conversionEl.append(table);
+                    const note=document.createElement('p');note.textContent='Counts use records created in the last 30 days, not unique customers or payment dates. Membership subscriptions are not included.';conversionEl.append(note);
+                }
 
                 document.getElementById('traffic-today').textContent = data.today || 0;
                 document.getElementById('traffic-week').textContent = data.week || 0;
